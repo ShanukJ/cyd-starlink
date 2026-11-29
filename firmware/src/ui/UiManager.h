@@ -9,8 +9,11 @@
 #include "DashboardScreen.h"
 #include "DiagnosticsScreen.h"
 #include "HardwareTestScreen.h"
+#include "HistoryCopy.h"
 #include "HistoryScreen.h"
 #include "LvglPort.h"
+#include "Pages.h"
+#include "PowerScreen.h"
 #include "WifiSetupScreen.h"
 
 namespace ui {
@@ -19,7 +22,7 @@ namespace ui {
 // polled from the other subsystems. Runs on the UI task only.
 //
 //   Pages (swipe left/right, or tap the page dots):
-//     Dashboard <-> History <-> Alignment <-> Diagnostics
+//     Dashboard <-> History <-> Alignment <-> Power <-> Diagnostics
 //   Dashboard --long-press--> Hardware test --back--> Dashboard
 //   WiFi setup overrides everything while the setup portal is open.
 //
@@ -36,7 +39,6 @@ public:
     void showPage(int index);
 
 private:
-    static constexpr int kPageCount = 4;
     enum class View : uint8_t { Page, HardwareTest, Setup };
 
     static void onTimer(lv_timer_t* timer);
@@ -63,14 +65,16 @@ private:
     bool _hardwareTest = false;
     bool _updatePending = false;
     DashboardScreen _dashboard;
-    HistoryScreen _history;
+    HistoryCopy _historyCopy;  // before the screens that hold a reference
+    HistoryScreen _history{_historyCopy};
+    PowerScreen _power{_historyCopy};
     AlignmentScreen _alignment;
     DiagnosticsScreen _diagnostics;
     HardwareTestScreen _test;
     WifiSetupScreen _setup;
 
     lv_obj_t* _dots = nullptr;
-    lv_obj_t* _dot[kPageCount] = {};
+    lv_obj_t* _dot[pages::kCount] = {};
 };
 
 }  // namespace ui

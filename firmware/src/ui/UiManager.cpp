@@ -16,7 +16,7 @@ bool animating() { return lv_display_get_screen_loading(nullptr) != nullptr; }
 
 void UiManager::begin() {
     buildPageDots();
-    for (int i = 0; i < kPageCount; ++i) {
+    for (int i = 0; i < pages::kCount; ++i) {
         lv_obj_set_style_bg_color(_dot[i], lv_color_hex(theme::kMuted), 0);
     }
     update();
@@ -30,9 +30,10 @@ lv_obj_t* UiManager::builtScreen(View view, int page) const {
         case View::Page: break;
     }
     switch (page) {
-        case 1: return _history.screen();
-        case 2: return _alignment.screen();
-        case 3: return _diagnostics.screen();
+        case pages::kHistory: return _history.screen();
+        case pages::kAlignment: return _alignment.screen();
+        case pages::kDiagnostics: return _diagnostics.screen();
+        case pages::kPower: return _power.screen();
         default: return _dashboard.screen();
     }
 }
@@ -44,9 +45,10 @@ lv_obj_t* UiManager::buildScreen(View view, int page) {
         case View::HardwareTest: _test.build(onCloseHardwareTest, this); break;
         case View::Page:
             switch (page) {
-                case 1: _history.build(); break;
-                case 2: _alignment.build(); break;
-                case 3: _diagnostics.build(_board.profile().name); break;
+                case pages::kHistory: _history.build(); break;
+                case pages::kAlignment: _alignment.build(); break;
+                case pages::kDiagnostics: _diagnostics.build(_board.profile().name); break;
+                case pages::kPower: _power.build(); break;
                 default: _dashboard.build(onOpenHardwareTest, this); break;
             }
             lv_obj_add_event_cb(builtScreen(view, page), onGesture, LV_EVENT_GESTURE, this);
@@ -68,7 +70,7 @@ void UiManager::update() {
         }
     }
     showPageDots(view == View::Page);
-    for (int i = 0; i < kPageCount; ++i) {
+    for (int i = 0; i < pages::kCount; ++i) {
         lv_obj_set_style_bg_opa(_dot[i], i == _page ? LV_OPA_COVER : LV_OPA_40, 0);
     }
 
@@ -78,13 +80,15 @@ void UiManager::update() {
     _history.update(_starlink, millis());
     _alignment.update(starlink);
     _diagnostics.update(starlink, wifi);
+    _power.update(_starlink, starlink, millis());
+    _starlink.setPowerWanted(view == View::Page && _page == pages::kPower);
     _test.setWifiStatus(wifi);
     _test.setStarlink(starlink);
     _setup.update(wifi);
 }
 
 void UiManager::goToPage(int page, lv_screen_load_anim_t anim) {
-    page = (page + kPageCount) % kPageCount;
+    page = pages::wrap(page);
     // Ignore while a slide is running: its outgoing screen is queued for
     // deletion and must not become the target again.
     if (page == _page || animating() || _hardwareTest) return;
@@ -139,7 +143,7 @@ void UiManager::buildPageDots() {
     lv_obj_align(_dots, LV_ALIGN_BOTTOM_MID, 0, 0);
     lv_obj_set_ext_click_area(_dots, 14);
     lv_obj_add_event_cb(_dots, onDotsClicked, LV_EVENT_CLICKED, this);
-    for (int i = 0; i < kPageCount; ++i) {
+    for (int i = 0; i < pages::kCount; ++i) {
         _dot[i] = lv_obj_create(_dots);
         lv_obj_remove_style_all(_dot[i]);
         lv_obj_set_size(_dot[i], kDotSize, kDotSize);

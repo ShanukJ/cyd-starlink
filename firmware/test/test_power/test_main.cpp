@@ -1,5 +1,5 @@
-// Host tests for dish power: decoding, summary, freshness, history merging
-// and gaps.
+// Host tests for dish power: decoding, summary, freshness, history merging,
+// formatting and page order.
 
 #include <math.h>
 #include <string.h>
@@ -13,6 +13,8 @@
 #include "starlink/Power.h"
 #include "starlink/PowerStream.h"
 #include "starlink/StarlinkSnapshot.h"
+#include "ui/Format.h"
+#include "ui/Pages.h"
 
 using namespace starlink;
 
@@ -223,6 +225,30 @@ void test_history_gaps_and_invalid_samples() {
     TEST_ASSERT_EQUAL_FLOAT(41.0f, *st.mean);
 }
 
+void test_formatting() {
+    char buf[8];
+    ui::fmt::power(64.6f, buf, sizeof(buf));
+    TEST_ASSERT_EQUAL_STRING("65", buf);
+    ui::fmt::power(std::nullopt, buf, sizeof(buf));
+    TEST_ASSERT_EQUAL_STRING("--", buf);
+}
+
+void test_page_order() {
+    using namespace ui::pages;
+    TEST_ASSERT_EQUAL_INT(0, kDashboard);
+    TEST_ASSERT_EQUAL_INT(1, kHistory);
+    TEST_ASSERT_EQUAL_INT(2, kAlignment);
+    TEST_ASSERT_EQUAL_INT(3, kPower);  // fourth page
+    TEST_ASSERT_EQUAL_INT(4, kDiagnostics);
+    // To and from the power page, and around both ends.
+    TEST_ASSERT_EQUAL_INT(kPower, wrap(kAlignment + 1));
+    TEST_ASSERT_EQUAL_INT(kPower, wrap(kDiagnostics - 1));
+    TEST_ASSERT_EQUAL_INT(kAlignment, wrap(kPower - 1));
+    TEST_ASSERT_EQUAL_INT(kDiagnostics, wrap(kPower + 1));
+    TEST_ASSERT_EQUAL_INT(kDashboard, wrap(kDiagnostics + 1));
+    TEST_ASSERT_EQUAL_INT(kDiagnostics, wrap(kDashboard - 1));
+}
+
 // Feeds `bytes` in pieces of `step` and returns the result.
 static DecodeResult stream(const std::vector<uint8_t>& bytes, size_t step, uint8_t* storage, DishHistory& out) {
     PowerStream s(storage);
@@ -359,6 +385,8 @@ int main() {
     RUN_TEST(test_merge_power_leaves_link_history_alone);
     RUN_TEST(test_status_poll_and_backfill_keep_power);
     RUN_TEST(test_history_gaps_and_invalid_samples);
+    RUN_TEST(test_formatting);
+    RUN_TEST(test_page_order);
     RUN_TEST(test_stream_matches_buffered_decoder);
     RUN_TEST(test_stream_fallback_missing_and_errors);
     RUN_TEST(test_stream_truncated_and_corrupted_input);

@@ -102,14 +102,40 @@ pop_ping_drop_rate = 1001        packed float[900]
 pop_ping_latency_ms = 1002       packed float[900]
 downlink_throughput_bps = 1003   packed float[900]
 uplink_throughput_bps = 1004     packed float[900]
-outages = 1009, power_in = 1010, event_log = 1011   (not used)
+power_in = 1010                    packed float[900], watts
+power_consumption_w = 1012         packed float[900], watts
+outages = 1009, event_log = 1011   (not used)
 ```
 
 The arrays are per-second ring buffers covering 15 minutes. The newest
 sample is at index `(current - 1) % 900`. If `current < 900` (the dish
 booted less than 15 minutes ago), only the first `current` entries are
 valid. The response is about 21 KB (21,132 bytes of protobuf) and takes
-about 125 ms to fetch from the ESP32.
+about 125 ms to fetch from the ESP32. With the power arrays (below) the
+HTTP body measured 22,135 bytes.
+
+## Power
+
+Observed in November 2026 on the same dish, now running `2026.11.12.mr91205`
+(`api_version` 45):
+
+- `get_history` carries **`power_consumption_w`** (1012) and **`power_in`**
+  (1010), one sample per second in the same ring layout as the other
+  arrays. All 900 values were identical between the two. Over one 15-minute
+  window they ranged from about 13 W to 79 W.
+- The firmware reads 1012, whose name states the unit, and falls back to
+  1010 if 1012 is absent. 1012 was not part of the October notes above.
+- `get_status` has **no live power value** on this dish:
+  `upsu_stats` (which has a `dish_power` field), `power_source_stats` and
+  `plc_stats` were all empty.
+- **No voltage or current** field was found in either response.
+
+The firmware reads these arrays out of the response as it streams in, so it
+never holds the whole history for a power refresh.
+
+The values are the dish's own report. They have not been compared with an
+external power meter, and should not be read as the draw at the wall
+socket, which also includes the router and power supply losses.
 
 ## Proto3 default values
 

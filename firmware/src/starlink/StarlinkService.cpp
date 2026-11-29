@@ -4,6 +4,9 @@
 #include <esp_heap_caps.h>
 #include <string.h>
 
+#include <memory>
+#include <new>
+
 #include "../utils/Log.h"
 
 namespace starlink {
@@ -13,9 +16,10 @@ namespace {
 constexpr uint32_t kMinBackoffMs = 2000;
 constexpr uint32_t kMaxBackoffMs = 10000;  // keep it short: the dish reboots in ~1 min
 constexpr uint32_t kSummaryIntervalMs = 5 * 60 * 1000;
-// get_history needs one ~21 KB block (the response is moved, not copied).
-// Below this, skip the backfill rather than risk fragmenting the heap.
-constexpr size_t kMinBlockForHistory = 40 * 1024;
+// The backfill buffers the whole get_history response: one 26 KB block,
+// reserved before connecting. Below this, skip it (the graphs start empty).
+// Measured: 39-43 KB free in one block when it runs.
+constexpr size_t kMinBlockForHistory = 36 * 1024;
 
 bool reached(uint32_t now, uint32_t t) { return static_cast<int32_t>(now - t) >= 0; }
 
@@ -94,6 +98,8 @@ void StarlinkService::loop(uint32_t now, bool networkUp, const char* host, uint3
         strlcpy(_host, host, sizeof(_host));
         _failures = 0;
         _nextPoll = now;
+        _power = PowerTelemetry{};  // belongs to the previous dish
+        _powerFetched = false;
         if (_state != LinkState::Waiting) _state = LinkState::Connecting;
     }
 
@@ -117,10 +123,15 @@ void StarlinkService::loop(uint32_t now, bool networkUp, const char* host, uint3
         // Between polls, so the extra request never delays a status update.
         _wantBackfill = false;
         backfillHistory();
+        publish();
+    } else if (_powerWanted && _state == LinkState::Online &&
+               (!_powerFetched || now - _lastPowerMs >= kPowerPollMs)) {
+        fetchPower(now);
     }
 }
 
 void StarlinkService::backfillHistory() {
+    _client.releaseBuffers();  // the status buffers may sit inside that block
     const size_t largest = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT);
     if (largest < kMinBlockForHistory) {
         LOG("STARLINK", "History: skipped, largest free block %u B", (unsigned)largest);
@@ -136,11 +147,60 @@ void StarlinkService::backfillHistory() {
         }
         LOG("STARLINK", "History: %u s from dish, filled %u empty slots (%lu ms)",
             (unsigned)h.available(h.downlinkBps), (unsigned)filled, (unsigned long)_client.callInfo().elapsedMs);
+        storePower(h);
     } else {
         LOG("STARLINK", "History: unavailable (%s) - graphs start empty",
             errorName(r, _client.transportResult()));
     }
-    _client.releaseBuffers();
+    _client.releaseBuffers();  // `h` is invalid from here on
+}
+
+void StarlinkService::fetchPower(uint32_t now) {
+    _lastPowerMs = now;
+    _powerFetched = true;
+    // Small and short-lived; the response itself is never held.
+    std::unique_ptr<uint8_t[]> storage(new (std::nothrow) uint8_t[PowerStream::kStorageBytes]);
+    if (!storage) {
+        powerFailed(PowerFetch::LowMemory, "out of memory");
+        return;
+    }
+    DishHistory h;
+    const ClientResult r = _client.getPower(_host, storage.get(), h);
+    if (r != ClientResult::Ok) {
+        powerFailed(PowerFetch::Failed, errorName(r, _client.transportResult()));
+        return;
+    }
+    {
+        std::lock_guard<std::mutex> lock(_historyMutex);
+        _history.mergePower(millis(), h);
+    }
+    storePower(h);
+    publish();
+}
+
+// The two below log changes only: power is fetched every few seconds.
+void StarlinkService::storePower(const DishHistory& h) {
+    const PowerFetch before = _power.last;
+    if (h.powerW.count) {
+        _power.last = PowerFetch::Ok;
+        _power.summary = summarizePower(h);
+        _power.hasSummary = true;
+        _power.okMs = millis();
+        if (before != PowerFetch::Ok && _power.summary.nowW) {
+            LOG("STARLINK", "Power: %.1f W (window mean %.1f W)", *_power.summary.nowW,
+                _power.summary.meanW.value_or(0.0f));
+        }
+    } else {
+        _power = PowerTelemetry{};
+        _power.last = PowerFetch::NotReported;
+        if (before != PowerFetch::NotReported) LOG("STARLINK", "Power: not reported by this dish");
+    }
+}
+
+void StarlinkService::powerFailed(PowerFetch why, const char* reason) {
+    if (_power.last != why) LOG("STARLINK", "Power: unavailable (%s)", reason);
+    _power.last = why;
+    publish();
 }
 
 bool StarlinkService::copyHistory(HistoryBuffer& out, uint32_t& version) const {
@@ -227,6 +287,7 @@ void StarlinkService::publish() {
     snap.failures = _failures;
     snap.lastResult = _lastResult;
     snap.lastError = _lastError;
+    snap.power = _power;
     strlcpy(snap.host, _host, sizeof(snap.host));
     snap.health = evaluateHealth(snap);
     {

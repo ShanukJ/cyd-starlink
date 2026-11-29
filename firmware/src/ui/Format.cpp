@@ -29,6 +29,11 @@ void latency(const std::optional<float>& ms, char* out, size_t size) {
     snprintf(out, size, "%.0f", *ms);
 }
 
+void power(const std::optional<float>& watts, char* out, size_t size) {
+    if (!watts) return unavailable(out, size);
+    snprintf(out, size, "%.0f", *watts);
+}
+
 void percent(const std::optional<float>& fraction, char* out, size_t size) {
     if (!fraction) return unavailable(out, size);
     const float p = *fraction * 100.0f;

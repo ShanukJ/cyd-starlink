@@ -14,9 +14,11 @@ constexpr uint8_t kGetStatusRequest[] = {0xE2, 0x3E, 0x00};
 // Tag (1007 << 3 | 2) = 8058 = varint FA 3E, then a zero-length message.
 constexpr uint8_t kGetHistoryRequest[] = {0xFA, 0x3E, 0x00};
 
-// Expected HTTP body sizes (api 43): status ~0.6 KB, history ~21.2 KB.
+// Expected HTTP body sizes (api 43): status ~0.6 KB, history ~22.1 KB
+// with power (api 45). The history hint leaves room for a longer event log,
+// because outgrowing it would reallocate mid-read.
 constexpr size_t kStatusSizeHint = 1024;
-constexpr size_t kHistorySizeHint = 22 * 1024;
+constexpr size_t kHistorySizeHint = 26 * 1024;
 
 ClientResult toClientResult(DecodeResult r) {
     switch (r) {
@@ -57,6 +59,16 @@ ClientResult StarlinkClient::getHistory(const char* host, DishHistory& out) {
                                _info);
     if (_lastCall != CallResult::Ok) return ClientResult::TransportError;
     return toClientResult(decodeGetHistory(_response.data(), _response.size(), out, &_apiErrorCode));
+}
+
+ClientResult StarlinkClient::getPower(const char* host, uint8_t* storage, DishHistory& out) {
+    out = DishHistory{};
+    _apiErrorCode = 0;
+    PowerStream stream(storage);
+    _lastCall = _transport.callStreaming(host, kGetHistoryRequest, sizeof(kGetHistoryRequest), PowerStream::sink,
+                                         &stream, _info);
+    if (_lastCall != CallResult::Ok) return ClientResult::TransportError;
+    return toClientResult(stream.finish(out, &_apiErrorCode));
 }
 
 void StarlinkClient::releaseBuffers() {

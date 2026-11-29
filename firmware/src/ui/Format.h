@@ -20,6 +20,9 @@ void throughput(const std::optional<float>& bps, char* out, size_t size, const c
 // Whole milliseconds: "42".
 void latency(const std::optional<float>& ms, char* out, size_t size);
 
+// Whole watts: "65".
+void power(const std::optional<float>& watts, char* out, size_t size);
+
 // Percent of a 0..1 fraction. One decimal below 10 %, none above; tiny
 // non-zero values show as "<0.1" rather than a misleading "0.0".
 void percent(const std::optional<float>& fraction, char* out, size_t size);

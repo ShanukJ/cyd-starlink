@@ -63,8 +63,8 @@ UI layer.
 ## History
 
 `HistoryBuffer` ([HistoryBuffer.h](../../firmware/src/starlink/HistoryBuffer.h))
-keeps 15 minutes as 450 two-second slots, each holding download, upload and
-latency.
+keeps 15 minutes as 450 two-second slots, each holding download, upload,
+latency and power (see [Power](#power) for how that one is filled).
 
 - **Slots are tied to time, not to polls.** If polls fail, time still moves
   on and the slots stay empty (NaN), so outages show as gaps in the graph.
@@ -74,9 +74,57 @@ latency.
   only the empty slots.** Two dish samples are averaged per slot, and
   locally measured slots are never overwritten. A dish latency of 0 means no
   ping succeeded, so it is treated as missing.
-- **The backfill needs one 22 KB block.** It is skipped, with the graphs
-  starting empty, if the heap can't provide it. A failed allocation is
+- **The backfill needs one 26 KB block,** reserved before the socket is
+  opened. It is attempted only if the largest free block is at least 36 KB,
+  and skipped, with the graphs starting empty, if the heap can't provide it. A failed allocation is
   reported as `OUT_OF_MEMORY` instead of aborting.
+
+## Power
+
+Power is not part of `StarlinkStatus`: `get_status` has no live value (see
+[the protocol notes](../protocol/starlink-grpc-web.md#power)). It comes from
+the per-second watt array in `get_history`.
+
+- **Source:** `power_consumption_w`, else `power_in`. Watts, as reported.
+  Nothing is calculated from voltage and current (the dish reports neither)
+  or estimated from other metrics.
+- **Current draw** is the newest sample. **AVG / MIN / MAX** cover the
+  valid samples in the dish's ring: 15 minutes, or less just after the dish
+  has booted.
+- **Invalid samples are ignored:** 0 (a dish that answers is drawing power,
+  so 0 is a placeholder), negative, NaN, ±Inf and above 1000 W. If the
+  newest sample is invalid, the current draw is `--`; an older one is never
+  substituted.
+- **Polling:** power comes in with the history backfill after each
+  (re)connection, and every 5 s while the Power page is open. The dish has
+  no power-only request, so each fetch transfers the whole ~22 KB history.
+  The periodic one is decoded as it arrives (`PowerStream`), keeping only
+  the 3.6 KB power array. Buffering it whole every 5 s left the WiFi stack
+  too little contiguous heap: on the ESP32, requests timed out.
+- **Freshness:** a reading older than 15 s, or any reading while the dish
+  is unreachable, is not shown as current. The page shows `--` and why:
+
+| Message | Meaning |
+|---|---|
+| Waiting for the dish / Updating... | no fresh reading yet |
+| Dish unreachable | status polls are failing |
+| This dish reports no power | its history has neither array |
+| No valid reading | the newest sample is unusable |
+| Could not read power | the history request failed |
+| Not enough free memory | the 3.6 KB array could not be allocated |
+
+- **Graph:** power is one more value in `HistoryBuffer`, averaged into the
+  2 s slots and redrawn from the dish's ring on each fetch, so it covers 15
+  minutes as soon as the page opens. Slots with no valid sample stay empty.
+  The periodic fetches only write power; throughput, latency and the
+  dashboard's peaks are unaffected. Nothing is written to flash.
+- **Energy (kWh)** is not calculated. A daily total needs samples covering
+  the whole day, a clock to define "day" (the monitor has none) and storage
+  that survives restarts.
+
+`currentPower()` and `summarizePower()`
+([Power.cpp](../../firmware/src/starlink/Power.cpp)) are pure C++ and tested
+in `test/test_power`.
 
 ## Diagnostics checks
 

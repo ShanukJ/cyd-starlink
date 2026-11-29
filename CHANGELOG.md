@@ -3,6 +3,15 @@
 All notable changes are listed here. Versions follow
 [semantic versioning](https://semver.org).
 
+## [Unreleased]
+
+### Display
+- New Power page, fourth in the swipe order (between Alignment and
+  Diagnostics): the dish's current power draw in watts, 15-minute average / minimum /
+  maximum and a graph. The values come from the dish's own `get_history`,
+  which is refetched every 5 seconds only while the page is open. The page
+  dots now show five pages; the dashboard is otherwise unchanged.
+
 ## [0.1.0] - 2026-10-09
 
 First release. Supports the ESP32-2432S028 ("Cheap Yellow Display")

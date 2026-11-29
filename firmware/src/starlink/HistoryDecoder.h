@@ -32,6 +32,9 @@ struct DishHistory {
     FloatArrayView popPingDropRate;
     FloatArrayView downlinkBps;
     FloatArrayView uplinkBps;
+    // Dish input power in watts: power_consumption_w, else power_in. Empty if
+    // the dish sends neither.
+    FloatArrayView powerW;
 
     // Number of valid samples in `a` (the dish may have booted < 15 min ago).
     size_t available(const FloatArrayView& a) const;

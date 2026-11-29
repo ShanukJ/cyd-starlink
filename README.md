@@ -11,12 +11,14 @@ no extra server.
   <img src="docs/images/dashboard-portrait.png" width="200" alt="Dashboard: state, download and upload with 15-minute peaks, latency, obstruction, signal, uptime">
   <img src="docs/images/history-portrait.png" width="200" alt="History: 15-minute throughput and latency graphs">
   <img src="docs/images/alignment-portrait.png" width="200" alt="Alignment: dish vs target pointing with guidance">
+  <img src="docs/images/power-portrait.png" width="200" alt="Power: current draw in watts, 15-minute average, minimum, maximum and graph">
   <img src="docs/images/diagnostics-portrait.png" width="200" alt="Diagnostics: per-subsystem checks and versions">
 </p>
 <p>
   <img src="docs/images/dashboard-landscape.png" width="400" alt="Dashboard in landscape">
   <img src="docs/images/history-landscape.png" width="400" alt="History in landscape">
   <img src="docs/images/alignment-landscape.png" width="400" alt="Alignment in landscape">
+  <img src="docs/images/power-landscape.png" width="400" alt="Power in landscape">
   <img src="docs/images/diagnostics-landscape.png" width="400" alt="Diagnostics in landscape">
 </p>
 
@@ -35,6 +37,9 @@ no extra server.
   dish's own history the moment the monitor starts.
 - **Alignment:** where the dish points versus where Starlink wants it to,
   with plain guidance ("Turn 13° clockwise · Raise 4.2°").
+- **Power:** the dish's current power draw in watts, the 15-minute
+  average, minimum and maximum, and a graph. The figure is the one the dish
+  reports for itself, not a wall-socket measurement.
 - **Diagnostics:** hardware self-test, RF, GPS, network, thermal,
   obstruction, Ethernet, alerts and software update, plus versions.
 - **Honest data:** a value the dish doesn't report shows as `--`, never as

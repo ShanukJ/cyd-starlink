@@ -22,6 +22,9 @@ Starlink support is a separate layer beside the UI:
   StarlinkService   scheduling, backoff, health, thread-safe snapshot (network task)
   StarlinkClient    sends requests, maps results
   StatusDecoder     Response protobuf -> StarlinkStatus (pure C++, host-tested)
+  HistoryDecoder    Response protobuf -> DishHistory (pure C++, host-tested)
+  PowerStream       reads power out of the history as it arrives (pure C++, host-tested)
+  Power             summarises watts, and says whether they are current (pure C++, host-tested)
   Health            StarlinkSnapshot -> ONLINE/DEGRADED/... (pure C++, host-tested)
   ProtoReader       bounds-checked protobuf wire reader (no codegen)
   StarlinkTransport interface; GrpcWebTransport = HTTP/1.1 to port 9201
@@ -138,7 +141,7 @@ resource. Measured at Milestone 8:
 | Free after boot | ~107 KB (largest block ~63 KB) |
 
 Because of this, **screens are built when shown and deleted when left**
-(`UiManager`). Building all six screens at boot cost 62 KB and left the
+(`UiManager`). Building all six screens of the time at boot cost 62 KB and left the
 largest free block at 16 KB. Each screen class keeps its non-LVGL state
 (history copy, DEGRADED hold) across rebuilds. It drops its pointers into
 the LVGL tree from an `LV_EVENT_DELETE` handler. Navigation triggered from
@@ -146,8 +149,14 @@ inside an LVGL event is deferred with `lv_async_call`, so a screen is never
 deleted inside its own event handler.
 
 Large network responses reserve their buffer in one allocation up front
-(see `sizeHint` in `StarlinkTransport`). Allocation failures are caught
-rather than aborting.
+(see `sizeHint` in `StarlinkTransport`), before the socket is opened.
+Allocation failures are caught rather than aborting. A large response that
+is needed repeatedly is not buffered at all: `callStreaming` hands it to a
+decoder piece by piece.
+
+Measured with the Power page added (November 2026): free heap after boot is
+about 3.9 KB lower than before. The largest free block in steady state is
+unchanged at 43 KB.
 
 ## Rendering cost
 

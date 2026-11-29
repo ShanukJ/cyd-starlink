@@ -24,6 +24,8 @@ public:
 
     CallResult call(const char* host, const uint8_t* request, size_t requestLen, size_t sizeHint,
                     std::vector<uint8_t>& response, CallInfo& info) override;
+    CallResult callStreaming(const char* host, const uint8_t* request, size_t requestLen, ByteSink sink, void* ctx,
+                             CallInfo& info) override;
     void releaseBuffers() override;
 
 private:

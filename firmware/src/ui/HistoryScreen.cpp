@@ -137,16 +137,18 @@ void HistoryScreen::update(const starlink::StarlinkService& service, uint32_t no
     // per slot. The copy is kept while hidden, so the page is complete when
     // shown.
     if (nowMs - _lastRefreshMs < starlink::HistoryBuffer::kPeriodMs - 100) return;
-    if (service.copyHistory(_data, _version)) {
+    service.copyHistory(_history.data, _history.version);
+    if (_history.version != _shownVersion) {
+        _shownVersion = _history.version;
         _lastRefreshMs = nowMs;
         if (built()) refresh();
     }
 }
 
 void HistoryScreen::refresh() {
-    const starlink::SeriesStats down = _data.stats(Series::Down);
-    const starlink::SeriesStats up = _data.stats(Series::Up);
-    const starlink::SeriesStats lat = _data.stats(Series::Latency);
+    const starlink::SeriesStats down = _history.data.stats(Series::Down);
+    const starlink::SeriesStats up = _history.data.stats(Series::Up);
+    const starlink::SeriesStats lat = _history.data.stats(Series::Latency);
 
     char buf[40];
     throughputText(down.latest, LV_SYMBOL_DOWN, buf, sizeof(buf));
@@ -168,12 +170,12 @@ void HistoryScreen::refresh() {
     fmt::throughput(tMax, num, sizeof(num), &unit);
     snprintf(buf, sizeof(buf), "%s %s", num, unit);
     const TimeSeriesPlot::Line tLines[] = {{Series::Down, kAccentDown}, {Series::Up, kAccentUp}};
-    _throughputPlot.set(&_data, tLines, 2, tMax, buf);
+    _throughputPlot.set(&_history.data, tLines, 2, tMax, buf);
 
     const float lMax = fmt::niceCeil(lat.max.value_or(0.0f), kLatencyFloorMs);
     snprintf(buf, sizeof(buf), "%.0f ms", lMax);
     const TimeSeriesPlot::Line lLines[] = {{Series::Latency, kOk}};
-    _latencyPlot.set(&_data, lLines, 1, lMax, buf);
+    _latencyPlot.set(&_history.data, lLines, 1, lMax, buf);
 }
 
 }  // namespace ui

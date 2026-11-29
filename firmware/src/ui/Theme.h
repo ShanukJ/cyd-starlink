@@ -16,5 +16,6 @@ constexpr uint32_t kDivider = 0x30363D;
 constexpr uint32_t kCard = 0x151B23;
 constexpr uint32_t kAccentDown = 0x58A6FF;
 constexpr uint32_t kAccentUp = 0xBC8CFF;
+constexpr uint32_t kAccentPower = 0xF0883E;
 
 }  // namespace ui::theme

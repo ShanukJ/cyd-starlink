@@ -28,7 +28,7 @@ Each [release](https://github.com/ShanukJ/cyd-starlink/releases) has two images 
 
 ```sh
 pip install esptool
-esptool --chip esp32 --port /dev/ttyUSB0 write-flash 0x0 starlink-monitor-0.1.0-esp32-2432s028-st7789-factory.bin
+esptool --chip esp32 --port /dev/ttyUSB0 write-flash 0x0 starlink-monitor-0.2.0-esp32-2432s028-st7789-factory.bin
 ```
 
 Check the download against `SHA256SUMS` from the same release.

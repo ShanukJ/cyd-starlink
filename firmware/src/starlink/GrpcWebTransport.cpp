@@ -98,6 +98,54 @@ void parseGrpcHeader(const char* line, CallInfo& info) {
     }
 }
 
+// Sends the request on a connected client and reads the status line and
+// headers of the answer.
+CallResult exchangeHeaders(WiFiClient& client, Reader& rd, const char* host, uint16_t port, const uint8_t* request,
+                           size_t requestLen, CallInfo& info, bool& chunked, long& contentLength) {
+    // Request: HTTP headers, then one gRPC-Web data frame
+    // (1 flag byte + 4-byte big-endian length + protobuf).
+    char head[224];
+    const int headLen = snprintf(head, sizeof(head),
+                                 "POST %s HTTP/1.1\r\n"
+                                 "Host: %s:%u\r\n"
+                                 "Content-Type: application/grpc-web+proto\r\n"
+                                 "X-Grpc-Web: 1\r\n"
+                                 "Content-Length: %u\r\n"
+                                 "Connection: close\r\n\r\n",
+                                 kPath, host, port, static_cast<unsigned>(5 + requestLen));
+    const uint8_t frame[5] = {0, static_cast<uint8_t>(requestLen >> 24), static_cast<uint8_t>(requestLen >> 16),
+                              static_cast<uint8_t>(requestLen >> 8), static_cast<uint8_t>(requestLen)};
+    if (client.write(reinterpret_cast<const uint8_t*>(head), headLen) != static_cast<size_t>(headLen) ||
+        client.write(frame, sizeof(frame)) != sizeof(frame) ||
+        client.write(request, requestLen) != requestLen) {
+        return CallResult::ConnectFailed;
+    }
+
+    auto readFailure = [&] { return rd.timedOut() ? CallResult::Timeout : CallResult::HttpError; };
+
+    // Status line
+    char line[160];
+    if (!rd.readLine(line, sizeof(line))) return readFailure();
+    int httpCode = 0;
+    if (sscanf(line, "HTTP/%*d.%*d %d", &httpCode) != 1) return CallResult::HttpError;
+    if (httpCode != 200) return CallResult::HttpError;
+
+    // Headers. Errors arrive as a "trailers-only" response: grpc-status in
+    // the HTTP headers and an empty body (observed on firmware 2026.09).
+    for (;;) {
+        if (!rd.readLine(line, sizeof(line))) return readFailure();
+        if (line[0] == '\0') break;
+        if (const char* v = headerValue(line, "transfer-encoding")) {
+            chunked = strcasestr(v, "chunked") != nullptr;
+        } else if (const char* v = headerValue(line, "content-length")) {
+            contentLength = atol(v);
+        } else {
+            parseGrpcHeader(line, info);
+        }
+    }
+    return CallResult::Ok;
+}
+
 }  // namespace
 
 void GrpcWebTransport::releaseBuffers() {
@@ -131,60 +179,28 @@ CallResult GrpcWebTransport::callImpl(const char* host, const uint8_t* request, 
 
     IPAddress ip;
     if (!ip.fromString(host)) return finish(CallResult::ConnectFailed);
-    if (!client.connect(ip, _opt.port, _opt.connectTimeoutMs)) return finish(CallResult::ConnectFailed);
-    client.setNoDelay(true);
 
-    // Request: HTTP headers, then one gRPC-Web data frame
-    // (1 flag byte + 4-byte big-endian length + protobuf).
-    char head[224];
-    const int headLen = snprintf(head, sizeof(head),
-                                 "POST %s HTTP/1.1\r\n"
-                                 "Host: %s:%u\r\n"
-                                 "Content-Type: application/grpc-web+proto\r\n"
-                                 "X-Grpc-Web: 1\r\n"
-                                 "Content-Length: %u\r\n"
-                                 "Connection: close\r\n\r\n",
-                                 kPath, host, _opt.port, static_cast<unsigned>(5 + requestLen));
-    const uint8_t frame[5] = {0, static_cast<uint8_t>(requestLen >> 24), static_cast<uint8_t>(requestLen >> 16),
-                              static_cast<uint8_t>(requestLen >> 8), static_cast<uint8_t>(requestLen)};
-    if (client.write(reinterpret_cast<const uint8_t*>(head), headLen) != static_cast<size_t>(headLen) ||
-        client.write(frame, sizeof(frame)) != sizeof(frame) ||
-        client.write(request, requestLen) != requestLen) {
-        return finish(CallResult::ConnectFailed);
-    }
-
-    Reader rd(client, start + _opt.responseTimeoutMs);
-    auto readFailure = [&] { return finish(rd.timedOut() ? CallResult::Timeout : CallResult::HttpError); };
-
-    // Status line
-    char line[160];
-    if (!rd.readLine(line, sizeof(line))) return readFailure();
-    int httpCode = 0;
-    if (sscanf(line, "HTTP/%*d.%*d %d", &httpCode) != 1) return finish(CallResult::HttpError);
-    if (httpCode != 200) return finish(CallResult::HttpError);
-
-    // Headers. Errors arrive as a "trailers-only" response: grpc-status in
-    // the HTTP headers and an empty body (observed on firmware 2026.09).
-    bool chunked = false;
-    long contentLength = -1;
-    for (;;) {
-        if (!rd.readLine(line, sizeof(line))) return readFailure();
-        if (line[0] == '\0') break;
-        if (const char* v = headerValue(line, "transfer-encoding")) {
-            chunked = strcasestr(v, "chunked") != nullptr;
-        } else if (const char* v = headerValue(line, "content-length")) {
-            contentLength = atol(v);
-        } else {
-            parseGrpcHeader(line, info);
-        }
-    }
-
-    // Body (the dish always uses chunked encoding, but don't depend on it).
+    // Reserve the response buffer before connecting: the socket's own
+    // allocations could otherwise split the one free block large enough.
     _body.clear();
     if (_body.capacity() < sizeHint) {
         std::vector<uint8_t>().swap(_body);  // free first, then one exact allocation
         _body.reserve(sizeHint < _opt.maxResponseBytes ? sizeHint : _opt.maxResponseBytes);
     }
+    if (!client.connect(ip, _opt.port, _opt.connectTimeoutMs)) return finish(CallResult::ConnectFailed);
+    client.setNoDelay(true);
+
+    Reader rd(client, start + _opt.responseTimeoutMs);
+    auto readFailure = [&] { return finish(rd.timedOut() ? CallResult::Timeout : CallResult::HttpError); };
+
+    bool chunked = false;
+    long contentLength = -1;
+    const CallResult sent = exchangeHeaders(client, rd, host, _opt.port, request, requestLen, info, chunked,
+                                            contentLength);
+    if (sent != CallResult::Ok) return finish(sent);
+    char line[160];
+
+    // Body (the dish always uses chunked encoding, but don't depend on it).
     auto readBytes = [&](size_t n) -> int {  // 1 ok, 0 too large, -1 read failure
         if (_body.size() + n > _opt.maxResponseBytes) return 0;
         const size_t at = _body.size();
@@ -271,6 +287,92 @@ CallResult GrpcWebTransport::callImpl(const char* host, const uint8_t* request, 
     if (info.grpcStatus > 0) return finish(CallResult::GrpcError);
     if (response.empty()) return finish(CallResult::Malformed);
     return finish(CallResult::Ok);
+}
+
+CallResult GrpcWebTransport::callStreaming(const char* host, const uint8_t* request, size_t requestLen, ByteSink sink,
+                                           void* ctx, CallInfo& info) try {
+    const uint32_t start = millis();
+    info = CallInfo{};
+    WiFiClient client;
+    auto finish = [&](CallResult r) {
+        client.stop();
+        info.elapsedMs = millis() - start;
+        return r;
+    };
+
+    IPAddress ip;
+    if (!ip.fromString(host)) return finish(CallResult::ConnectFailed);
+    if (!client.connect(ip, _opt.port, _opt.connectTimeoutMs)) return finish(CallResult::ConnectFailed);
+    client.setNoDelay(true);
+
+    Reader rd(client, start + _opt.responseTimeoutMs);
+    auto readFailure = [&] { return finish(rd.timedOut() ? CallResult::Timeout : CallResult::HttpError); };
+    bool chunked = false;
+    long contentLength = -1;
+    const CallResult sent = exchangeHeaders(client, rd, host, _opt.port, request, requestLen, info, chunked,
+                                            contentLength);
+    if (sent != CallResult::Ok) return finish(sent);
+
+    GrpcFrameReader frames(sink, ctx);
+    uint8_t piece[256];
+    size_t total = 0;
+    // Passes `n` body bytes on. 1 ok, 0 too large, -1 read failure.
+    auto forward = [&](size_t n) -> int {
+        if (total + n > _opt.maxResponseBytes) return 0;
+        total += n;
+        while (n) {
+            const size_t k = n < sizeof(piece) ? n : sizeof(piece);
+            if (!rd.readExact(piece, k)) return -1;
+            frames.feed(piece, k);
+            n -= k;
+        }
+        return 1;
+    };
+    char line[160];
+    if (chunked) {
+        for (;;) {
+            if (!rd.readLine(line, sizeof(line))) return readFailure();
+            char* endp = nullptr;
+            const unsigned long size = strtoul(line, &endp, 16);
+            if (endp == line) return finish(CallResult::Malformed);
+            if (size == 0) {
+                while (rd.readLine(line, sizeof(line)) && line[0] != '\0') {}  // HTTP trailers
+                break;
+            }
+            const int r = forward(size);
+            if (r == 0) return finish(CallResult::TooLarge);
+            if (r < 0) return readFailure();
+            if (!rd.readLine(line, sizeof(line))) return readFailure();  // chunk CRLF
+        }
+    } else if (contentLength >= 0) {
+        const int r = forward(static_cast<size_t>(contentLength));
+        if (r == 0) return finish(CallResult::TooLarge);
+        if (r < 0) return readFailure();
+    } else {
+        while (rd.waitData()) {
+            const int got = client.read(piece, sizeof(piece));
+            if (got <= 0) continue;
+            total += got;
+            if (total > _opt.maxResponseBytes) return finish(CallResult::TooLarge);
+            frames.feed(piece, got);
+        }
+        if (rd.timedOut()) return finish(CallResult::Timeout);
+    }
+    if (!frames.complete()) return finish(CallResult::Malformed);
+
+    for (const char* p = frames.trailer(); *p;) {
+        const char* eol = strchr(p, '\n');
+        const size_t n = eol ? static_cast<size_t>(eol - p) : strlen(p);
+        const size_t copy = n < sizeof(line) - 1 ? n : sizeof(line) - 1;
+        memcpy(line, p, copy);
+        line[copy] = '\0';
+        if (copy && line[copy - 1] == '\r') line[copy - 1] = '\0';
+        parseGrpcHeader(line, info);
+        p += eol ? n + 1 : n;
+    }
+    return finish(info.grpcStatus > 0 ? CallResult::GrpcError : CallResult::Ok);
+} catch (const std::bad_alloc&) {
+    return CallResult::OutOfMemory;  // as in call(): never abort
 }
 
 }  // namespace starlink

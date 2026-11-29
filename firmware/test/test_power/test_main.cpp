@@ -11,6 +11,7 @@
 #include "starlink/HistoryBuffer.h"
 #include "starlink/HistoryDecoder.h"
 #include "starlink/Power.h"
+#include "starlink/PowerStream.h"
 #include "starlink/StarlinkSnapshot.h"
 
 using namespace starlink;
@@ -222,6 +223,131 @@ void test_history_gaps_and_invalid_samples() {
     TEST_ASSERT_EQUAL_FLOAT(41.0f, *st.mean);
 }
 
+// Feeds `bytes` in pieces of `step` and returns the result.
+static DecodeResult stream(const std::vector<uint8_t>& bytes, size_t step, uint8_t* storage, DishHistory& out) {
+    PowerStream s(storage);
+    for (size_t i = 0; i < bytes.size(); i += step) {
+        s.feed(bytes.data() + i, bytes.size() - i < step ? bytes.size() - i : step);
+    }
+    return s.finish(out);
+}
+
+// A response shaped like the dish's: other arrays, a status, both power
+// arrays and an event log.
+static std::vector<uint8_t> fullResponse() {
+    std::vector<float> other(900, 1.0f), in(900, 11.0f), watts(900, 22.0f);
+    for (size_t i = 0; i < 900; ++i) watts[i] = 20.0f + i % 50;
+    ProtoWriter h, log, status, r;
+    log.u(1, 123456789012ULL).str(2, "event");
+    h.u(1, 5000);
+    packed(h, 1001, other);
+    packed(h, 1010, in);
+    h.msg(1011, log);
+    packed(h, 1012, watts);
+    r.msg(2, status).u(3, 45).msg(2006, h);
+    return r.b;
+}
+
+void test_stream_matches_buffered_decoder() {
+    const std::vector<uint8_t> bytes = fullResponse();
+    DishHistory want;
+    TEST_ASSERT_EQUAL_INT(0, static_cast<int>(decodeGetHistory(bytes.data(), bytes.size(), want)));
+    const PowerSummary w = summarizePower(want);
+
+    std::vector<uint8_t> storage(PowerStream::kStorageBytes);
+    for (size_t step : {size_t(1), size_t(7), size_t(256), bytes.size()}) {
+        DishHistory got;
+        TEST_ASSERT_EQUAL_INT(0, static_cast<int>(stream(bytes, step, storage.data(), got)));
+        TEST_ASSERT_EQUAL_UINT64(*want.current, *got.current);
+        TEST_ASSERT_EQUAL_size_t(900, got.powerW.count);
+        const PowerSummary g = summarizePower(got);
+        TEST_ASSERT_EQUAL_FLOAT(*w.nowW, *g.nowW);
+        TEST_ASSERT_EQUAL_FLOAT(*w.minW, *g.minW);
+        TEST_ASSERT_EQUAL_FLOAT(*w.meanW, *g.meanW);
+        TEST_ASSERT_EQUAL_FLOAT(*w.maxW, *g.maxW);
+    }
+}
+
+void test_stream_fallback_missing_and_errors() {
+    std::vector<uint8_t> storage(PowerStream::kStorageBytes);
+    DishHistory out;
+    auto run = [&](const ProtoWriter& r) { return static_cast<int>(stream(r.b, 3, storage.data(), out)); };
+
+    ProtoWriter h, older;
+    h.u(1, 1);
+    packed(h, 1010, {11.0f});
+    older.msg(2006, h);
+    TEST_ASSERT_EQUAL_INT(0, run(older));
+    TEST_ASSERT_EQUAL_FLOAT(11.0f, *summarizePower(out).nowW);
+
+    ProtoWriter none, noneResp;
+    none.u(1, 1);
+    noneResp.msg(2006, none);
+    TEST_ASSERT_EQUAL_INT(0, run(noneResp));
+    TEST_ASSERT_EQUAL_size_t(0, out.powerW.count);
+
+    ProtoWriter longer, longerResp;  // more samples than the buffer holds
+    longer.u(1, 1);
+    packed(longer, 1012, std::vector<float>(901, 30.0f));
+    longerResp.msg(2006, longer);
+    TEST_ASSERT_EQUAL_INT(0, run(longerResp));
+    TEST_ASSERT_EQUAL_size_t(0, out.powerW.count);
+
+    ProtoWriter status, error;
+    status.u(1, 7);
+    error.msg(2, status);
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(DecodeResult::ApiError), run(error));
+
+    ProtoWriter notHistory;
+    notHistory.u(3, 45).msg(2004, ProtoWriter{});
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(DecodeResult::NotADish), run(notHistory));
+}
+
+void test_stream_truncated_and_corrupted_input() {
+    const std::vector<uint8_t> bytes = fullResponse();
+    std::vector<uint8_t> storage(PowerStream::kStorageBytes);  // exact size: ASan guards it
+    DishHistory out;
+    // Inside dish_get_history every truncation must be rejected.
+    for (size_t len = 100; len < bytes.size(); len += 89) {
+        const std::vector<uint8_t> cut(bytes.begin(), bytes.begin() + len);
+        TEST_ASSERT_EQUAL_INT(static_cast<int>(DecodeResult::Malformed),
+                              static_cast<int>(stream(cut, 64, storage.data(), out)));
+        TEST_ASSERT_EQUAL_size_t(0, out.powerW.count);
+    }
+    uint32_t seed = 1;
+    for (int i = 0; i < 3000; ++i) {  // must not crash or overrun
+        std::vector<uint8_t> bad = bytes;
+        for (int k = 0; k < 4; ++k) {
+            seed = seed * 1103515245u + 12345u;
+            const size_t at = (k < 3 ? seed % 40 : seed % bad.size());  // mostly headers
+            bad[at] = static_cast<uint8_t>(seed >> 16);
+        }
+        stream(bad, 1 + seed % 300, storage.data(), out);
+    }
+}
+
+void test_grpc_frames() {
+    const uint8_t body[] = {0, 0, 0, 0, 3, 'a', 'b', 'c', 0x80, 0, 0, 0, 4, 'x', ':', ' ', '1'};
+    for (size_t step : {size_t(1), size_t(4), sizeof(body)}) {
+        std::vector<uint8_t> got;
+        GrpcFrameReader f(
+            [](void* ctx, const uint8_t* d, size_t n) {
+                static_cast<std::vector<uint8_t>*>(ctx)->insert(static_cast<std::vector<uint8_t>*>(ctx)->end(), d,
+                                                                d + n);
+            },
+            &got);
+        for (size_t i = 0; i < sizeof(body); i += step) {
+            f.feed(body + i, sizeof(body) - i < step ? sizeof(body) - i : step);
+        }
+        TEST_ASSERT_TRUE(f.complete());
+        TEST_ASSERT_EQUAL_size_t(3, got.size());
+        TEST_ASSERT_EQUAL_STRING("x: 1", f.trailer());
+    }
+    GrpcFrameReader cut([](void*, const uint8_t*, size_t) {}, nullptr);
+    cut.feed(body, 7);
+    TEST_ASSERT_FALSE(cut.complete());
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_valid_readings);
@@ -233,5 +359,9 @@ int main() {
     RUN_TEST(test_merge_power_leaves_link_history_alone);
     RUN_TEST(test_status_poll_and_backfill_keep_power);
     RUN_TEST(test_history_gaps_and_invalid_samples);
+    RUN_TEST(test_stream_matches_buffered_decoder);
+    RUN_TEST(test_stream_fallback_missing_and_errors);
+    RUN_TEST(test_stream_truncated_and_corrupted_input);
+    RUN_TEST(test_grpc_frames);
     return UNITY_END();
 }

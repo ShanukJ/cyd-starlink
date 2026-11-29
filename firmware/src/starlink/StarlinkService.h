@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <mutex>
 
 #include "GrpcWebTransport.h"
@@ -25,9 +26,16 @@ public:
     // Returns true if `out` was updated.
     bool copyHistory(HistoryBuffer& out, uint32_t& version) const;
 
+    // While true, power is refetched every kPowerPollMs (any task). Off
+    // otherwise: the dish sends its whole ~22 KB history each time.
+    void setPowerWanted(bool wanted) { _powerWanted = wanted; }
+
 private:
     void poll(uint32_t now);
-    void backfillHistory();
+    void backfillHistory();  // after a (re)connection
+    void fetchPower(uint32_t now);
+    void storePower(const DishHistory& h);
+    void powerFailed(PowerFetch why, const char* reason);
     void publish();  // also re-evaluates health and logs changes
 
     GrpcWebTransport _transport;
@@ -50,6 +58,11 @@ private:
     uint32_t _pollsSinceSummary = 0;
 
     bool _wantBackfill = false;  // fetch the dish's history after (re)connecting
+
+    std::atomic<bool> _powerWanted{false};
+    PowerTelemetry _power;
+    uint32_t _lastPowerMs = 0;
+    bool _powerFetched = false;  // _lastPowerMs is meaningful
 
     mutable std::mutex _historyMutex;
     HistoryBuffer _history;  // guarded by _historyMutex

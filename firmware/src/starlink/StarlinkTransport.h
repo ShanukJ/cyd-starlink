@@ -5,6 +5,8 @@
 
 #include <vector>
 
+#include "PowerStream.h"
+
 namespace starlink {
 
 enum class CallResult : uint8_t {
@@ -36,6 +38,10 @@ public:
     // the buffer doesn't grow (and need old + new copies) mid-transfer.
     virtual CallResult call(const char* host, const uint8_t* request, size_t requestLen, size_t sizeHint,
                             std::vector<uint8_t>& response, CallInfo& info) = 0;
+    // The same call without holding the response: its protobuf is handed to
+    // `sink` as it arrives. Discard what the sink built unless this is Ok.
+    virtual CallResult callStreaming(const char* host, const uint8_t* request, size_t requestLen, ByteSink sink,
+                                     void* ctx, CallInfo& info) = 0;
     // Frees internal buffers (after an unusually large response).
     virtual void releaseBuffers() {}
 };

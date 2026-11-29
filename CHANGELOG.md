@@ -3,7 +3,7 @@
 All notable changes are listed here. Versions follow
 [semantic versioning](https://semver.org).
 
-## [Unreleased]
+## [0.2.0] - 2026-11-29
 
 ### Display
 - New Power page, fourth in the swipe order (between Alignment and

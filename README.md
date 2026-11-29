@@ -22,7 +22,7 @@ no extra server.
   <img src="docs/images/diagnostics-landscape.png" width="400" alt="Diagnostics in landscape">
 </p>
 
-> **Status: v0.1.0.** Runs on the ESP32-2432S028 (ST7789 version), tested
+> **Status: v0.2.0.** Runs on the ESP32-2432S028 (ST7789 version), tested
 > against a real dish.
 
 ## Features

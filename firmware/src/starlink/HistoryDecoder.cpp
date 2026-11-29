@@ -6,7 +6,11 @@
 //   Response { status = 2; api_version = 3; dish_get_history = 2006; }
 //   DishGetHistoryResponse { uint64 current = 1;
 //     repeated float pop_ping_drop_rate = 1001; pop_ping_latency_ms = 1002;
-//     downlink_throughput_bps = 1003; uplink_throughput_bps = 1004; ... }
+//     downlink_throughput_bps = 1003; uplink_throughput_bps = 1004;
+//     power_in = 1010; power_consumption_w = 1012; ... }
+// Power fields: reflection on api_version 45 (2026-11), where both arrays
+// held identical watt values. 1012 names its unit, so it is preferred;
+// 1010 covers dish software without it.
 
 namespace starlink {
 
@@ -16,6 +20,7 @@ namespace F {
 constexpr uint32_t kRespStatus = 2, kRespDishGetHistory = 2006;
 constexpr uint32_t kStatusCode = 1;
 constexpr uint32_t kCurrent = 1, kDropRate = 1001, kLatency = 1002, kDownlink = 1003, kUplink = 1004;
+constexpr uint32_t kPowerIn = 1010, kPowerConsumptionW = 1012;
 }  // namespace F
 
 void takeFloats(FloatArrayView& v, const ProtoReader& r) {
@@ -26,6 +31,7 @@ void takeFloats(FloatArrayView& v, const ProtoReader& r) {
 }
 
 bool decodeHistory(ProtoReader r, DishHistory& out) {
+    FloatArrayView powerIn, consumption;
     while (r.next()) {
         switch (r.field()) {
             case F::kCurrent:
@@ -35,9 +41,12 @@ bool decodeHistory(ProtoReader r, DishHistory& out) {
             case F::kLatency: takeFloats(out.popPingLatencyMs, r); break;
             case F::kDownlink: takeFloats(out.downlinkBps, r); break;
             case F::kUplink: takeFloats(out.uplinkBps, r); break;
+            case F::kPowerIn: takeFloats(powerIn, r); break;
+            case F::kPowerConsumptionW: takeFloats(consumption, r); break;
             default: break;
         }
     }
+    out.powerW = consumption.count ? consumption : powerIn;
     return r.ok();
 }
 

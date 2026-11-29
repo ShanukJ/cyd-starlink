@@ -5,6 +5,7 @@
 #include <optional>
 
 #include "Health.h"
+#include "Power.h"
 #include "StarlinkClient.h"
 #include "StarlinkStatus.h"
 
@@ -30,6 +31,7 @@ struct StarlinkSnapshot {
     // what the link actually carried recently.
     std::optional<float> peakDownBps;
     std::optional<float> peakUpBps;
+    PowerTelemetry power;  // only refreshed while someone is watching it
     uint32_t lastOkMs = 0;  // millis() of the last good poll
     uint32_t lastRttMs = 0;
     uint16_t failures = 0;  // consecutive

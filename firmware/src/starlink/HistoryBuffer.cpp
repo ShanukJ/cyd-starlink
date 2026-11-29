@@ -1,5 +1,7 @@
 #include "HistoryBuffer.h"
 
+#include "Power.h"
+
 namespace starlink {
 
 namespace {
@@ -47,12 +49,29 @@ void HistoryBuffer::advanceTo(uint32_t nowMs) {
 
 void HistoryBuffer::record(uint32_t nowMs, const HistorySample& s) {
     advanceTo(nowMs);
+    const float power = _slots[_head].powerW;
     _slots[_head] = s;
+    if (isnan(s.powerW)) _slots[_head].powerW = power;
     _version++;
 }
 
-size_t HistoryBuffer::backfill(uint32_t nowMs, const DishHistory& h) {
+void HistoryBuffer::mergePower(uint32_t nowMs, const DishHistory& h) {
     advanceTo(nowMs);
+    bool changed = false;
+    for (size_t slotsAgo = 0; slotsAgo < kSlots; ++slotsAgo) {
+        float s0 = sampleAt(h, h.powerW, slotsAgo * 2), s1 = sampleAt(h, h.powerW, slotsAgo * 2 + 1);
+        if (!validPowerW(s0)) s0 = NAN;
+        if (!validPowerW(s1)) s1 = NAN;
+        const float w = meanOf(s0, s1);
+        if (isnan(w)) continue;
+        _slots[(_head + kSlots - slotsAgo) % kSlots].powerW = w;
+        changed = true;
+    }
+    if (changed) _version++;
+}
+
+size_t HistoryBuffer::backfill(uint32_t nowMs, const DishHistory& h) {
+    mergePower(nowMs, h);  // also advances to nowMs
     size_t filled = 0;
     for (size_t slotsAgo = 0; slotsAgo < kSlots; ++slotsAgo) {
         const size_t s0 = slotsAgo * 2, s1 = s0 + 1;  // two 1 s dish samples per 2 s slot
@@ -62,9 +81,10 @@ size_t HistoryBuffer::backfill(uint32_t nowMs, const DishHistory& h) {
         d.latencyMs = meanOf(sampleAt(h, h.popPingLatencyMs, s0), sampleAt(h, h.popPingLatencyMs, s1));
         // The dish reports latency 0 when no ping succeeded: not a reading.
         if (d.latencyMs == 0.0f) d.latencyMs = NAN;
-        if (d.empty()) continue;
+        if (d.linkEmpty()) continue;
         HistorySample& slot = _slots[(_head + kSlots - slotsAgo) % kSlots];
-        if (!slot.empty()) continue;  // keep what we measured ourselves
+        if (!slot.linkEmpty()) continue;  // keep what we measured ourselves
+        d.powerW = slot.powerW;
         slot = d;
         filled++;
     }
@@ -77,6 +97,7 @@ float HistoryBuffer::value(const HistorySample& s, Series series) {
         case Series::Down: return s.downBps;
         case Series::Up: return s.upBps;
         case Series::Latency: return s.latencyMs;
+        case Series::Power: return s.powerW;
     }
     return NAN;
 }
